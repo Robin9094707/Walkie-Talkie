@@ -1,0 +1,54 @@
+name: Build TogetherRadio IPA
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install 'websockets>=15,<17'
+      - run: python -m py_compile server.py
+      - run: python tests/test_server.py
+  ipa:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          brew list xcodegen || brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Compile device app
+        run: |
+          set -o pipefail
+          xcodebuild -project TogetherRadio.xcodeproj -scheme TogetherRadio -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/TogetherRadio.app Payload/
+          test -f Payload/TogetherRadio.app/TogetherRadio
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/TogetherRadio.app/Info.plist
+          zip -qry TogetherRadio.ipa Payload
+          unzip -t TogetherRadio.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TogetherRadio-IPA
+          path: |
+            TogetherRadio.ipa
+            server.py
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
